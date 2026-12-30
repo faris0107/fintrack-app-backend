@@ -34,4 +34,30 @@ export class DashboardController {
       updatedAt: new Date().toISOString(),
     };
   }
+
+  @Get('cashflow-forecast')
+  @ApiOperation({ summary: 'Calculate Safe-to-Spend Today before next salary' })
+  async getCashflowForecast(@CurrentUser('userId') userId: string) {
+    const summary = await this.dashboardService.getSummary(userId, 'this_month');
+    const now = new Date();
+    const targetDate = summary.upcomingSalaryDate
+      ? new Date(summary.upcomingSalaryDate)
+      : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59));
+    const daysRemaining = Math.max(
+      1,
+      Math.ceil((targetDate.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)),
+    );
+    const upcomingLoansTotal = (summary.upcomingRepaymentPayments ?? []).reduce(
+      (sum: number, l: any) =>
+        new Date(l.expectedRepaymentDate) <= targetDate ? sum + Number(l.outstandingBalance) : sum,
+      0,
+    );
+    const disposable = Math.max(0, summary.metrics.remainingSalaryBalance - upcomingLoansTotal);
+    return {
+      remainingSalaryBalance: summary.metrics.remainingSalaryBalance,
+      upcomingLoansTotal,
+      daysRemaining,
+      safeToSpendToday: Math.round((disposable / daysRemaining) * 100) / 100,
+    };
+  }
 }

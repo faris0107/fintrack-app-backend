@@ -50,6 +50,16 @@ export class ExpensesController {
     return this.expensesService.listCategories(userId);
   }
 
+  @Get('check-warnings')
+  @ApiOperation({ summary: 'Check duplicate & anomaly spend warnings before saving' })
+  checkWarnings(
+    @CurrentUser('userId') userId: string,
+    @Query('categoryId') categoryId: string,
+    @Query('amount') amount: number,
+  ) {
+    return this.expensesService.checkWarnings(userId, categoryId, Number(amount));
+  }
+
   @Post('categories')
   @ApiOperation({ summary: 'Create a custom expense category' })
   createCategory(@CurrentUser('userId') userId: string, @Body() dto: CreateCategoryDto) {

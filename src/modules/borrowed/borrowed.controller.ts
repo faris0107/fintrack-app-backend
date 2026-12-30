@@ -67,4 +67,14 @@ export class BorrowedController {
   history(@CurrentUser('userId') userId: string, @Param('id') id: string) {
     return this.borrowedService.getHistory(userId, id);
   }
+
+  @Get(':id/share-summary')
+  @ApiOperation({ summary: 'Get WhatsApp-ready shareable repayment summary text' })
+  async shareSummary(@CurrentUser('userId') userId: string, @Param('id') id: string) {
+    const data = await this.borrowedService.getHistory(userId, id);
+    const l = data.loan;
+    return {
+      shareText: `FinTrack Loan Summary - ${l.personName}\nOriginal: ₹${l.originalAmount}\nRepaid: ₹${l.totalRepaid}\nOutstanding: ₹${l.outstandingBalance}\nDue Date: ${l.expectedRepaymentDate.toISOString().slice(0, 10)}`,
+    };
+  }
 }

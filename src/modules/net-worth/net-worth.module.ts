@@ -73,13 +73,14 @@ export class NetWorthService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getSummary(userId: string) {
-    const [salaries, incomes, expenses, savingsGoals, lent, borrowed] = await Promise.all([
+    const [salaries, incomes, expenses, savingsGoals, investments, lent, borrowed] = await Promise.all([
       this.prisma.salaryRecord.findMany({
         where: { userId, deletedAt: null, status: SalaryStatus.RECEIVED },
       }),
       this.prisma.incomeRecord.findMany({ where: { userId, deletedAt: null } }),
       this.prisma.expense.findMany({ where: { userId, deletedAt: null } }),
       this.prisma.savingsGoal.findMany({ where: { userId, deletedAt: null } }),
+      this.prisma.investment.findMany({ where: { userId, deletedAt: null } }),
       this.prisma.lentRecord.findMany({
         where: { userId, deletedAt: null, status: { not: LoanStatus.SETTLED } },
       }),
@@ -94,15 +95,17 @@ export class NetWorthService {
     const totalCashOut = expenses.reduce((s, e) => s + Number(e.amount), 0);
     const cashBalance = Math.max(0, totalCashIn - totalCashOut);
     const savingsTotal = savingsGoals.reduce((s, g) => s + Number(g.currentAmount), 0);
+    const investmentsTotal = investments.reduce((s, i) => s + Number(i.currentValue), 0);
     const lentReceivable = lent.reduce((s, l) => s + Number(l.remainingBalance), 0);
     const borrowedPayable = borrowed.reduce((s, b) => s + Number(b.outstandingBalance), 0);
 
-    const assets = cashBalance + savingsTotal + lentReceivable;
+    const assets = cashBalance + savingsTotal + investmentsTotal + lentReceivable;
     const netWorth = assets - borrowedPayable;
 
     return {
       cashBalance,
       savingsTotal,
+      investmentsTotal,
       lentReceivable,
       totalAssets: assets,
       borrowedPayable,

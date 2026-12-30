@@ -194,6 +194,44 @@ export class ReportsService {
     const arrayBuffer = await workbook.xlsx.writeBuffer();
     return Buffer.from(arrayBuffer);
   }
+
+  async getAnnualTaxSummary(userId: string, financialYearStart: number) {
+    const start = new Date(Date.UTC(financialYearStart, 3, 1)); // April 1
+    const end = new Date(Date.UTC(financialYearStart + 1, 2, 31, 23, 59, 59, 999)); // March 31
+
+    const [salaries, expenses] = await Promise.all([
+      this.prisma.salaryRecord.findMany({
+        where: { userId, deletedAt: null, expectedDate: { gte: start, lte: end } },
+      }),
+      this.prisma.expense.findMany({
+        where: { userId, deletedAt: null, transactionDate: { gte: start, lte: end } },
+        include: { category: true },
+      }),
+    ]);
+
+    const grossSalary = salaries.reduce((s, r) => s + Number(r.grossAmount ?? r.expectedAmount), 0);
+    const tdsDeducted = salaries.reduce((s, r) => s + Number(r.taxDeduction ?? 0), 0);
+    const pf80C = salaries.reduce((s, r) => s + Number(r.pfDeduction ?? 0), 0);
+    const medical80D = expenses
+      .filter((e) => e.category.name.toLowerCase() === 'medical')
+      .reduce((s, e) => s + Number(e.amount), 0);
+    const education = expenses
+      .filter((e) => e.category.name.toLowerCase() === 'education')
+      .reduce((s, e) => s + Number(e.amount), 0);
+    const rentHra = expenses
+      .filter((e) => e.category.name.toLowerCase() === 'rent')
+      .reduce((s, e) => s + Number(e.amount), 0);
+
+    return {
+      financialYear: `FY ${financialYearStart}-${financialYearStart + 1}`,
+      grossSalary,
+      tdsDeducted,
+      pf80C,
+      medical80D,
+      education,
+      rentHra,
+    };
+  }
 }
 
 @ApiTags('Reports')
@@ -251,6 +289,15 @@ export class ReportsController {
     );
     res.setHeader('Content-Disposition', `attachment; filename="fintrack_${reportType}.xlsx"`);
     res.send(buffer);
+  }
+
+  @Get('tax-summary')
+  @ApiOperation({ summary: 'Get Annual Tax & 80C/80D/HRA deduction summary' })
+  taxSummary(
+    @CurrentUser('userId') userId: string,
+    @Query('financialYear') financialYear = new Date().getUTCFullYear(),
+  ) {
+    return this.reportsService.getAnnualTaxSummary(userId, Number(financialYear));
   }
 }
 

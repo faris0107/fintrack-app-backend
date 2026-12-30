@@ -77,7 +77,54 @@ export class ExpensesService {
       dto.categoryId,
     );
 
-    return { expense, budgetAlerts };
+    const warnings = await this.checkWarnings(userId, dto.categoryId, dto.amount, expense.id);
+
+    return { expense, budgetAlerts, warnings };
+  }
+
+  async checkWarnings(
+    userId: string,
+    categoryId: string,
+    amount: number,
+    excludeExpenseId?: string,
+  ) {
+    const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const threeMonthsAgo = new Date();
+    threeMonthsAgo.setUTCMonth(threeMonthsAgo.getUTCMonth() - 3);
+
+    const [recentDup, historical] = await Promise.all([
+      this.prisma.expense.findFirst({
+        where: {
+          userId,
+          deletedAt: null,
+          categoryId,
+          amount,
+          createdAt: { gte: tenMinAgo },
+          ...(excludeExpenseId ? { id: { not: excludeExpenseId } } : {}),
+        },
+      }),
+      this.prisma.expense.findMany({
+        where: {
+          userId,
+          deletedAt: null,
+          categoryId,
+          transactionDate: { gte: threeMonthsAgo },
+          ...(excludeExpenseId ? { id: { not: excludeExpenseId } } : {}),
+        },
+        select: { amount: true },
+      }),
+    ]);
+
+    const avg =
+      historical.length > 0
+        ? historical.reduce((s, e) => s + Number(e.amount), 0) / historical.length
+        : 0;
+
+    return {
+      duplicate: !!recentDup,
+      anomaly: avg > 0 && amount > avg * 2.5,
+      threeMonthAverage: Math.round(avg * 100) / 100,
+    };
   }
 
   async update(userId: string, id: string, dto: UpdateExpenseDto) {

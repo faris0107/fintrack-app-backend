@@ -59,6 +59,8 @@ model User {
   splitExpenses             SplitExpense[]
   attachments               Attachment[]
   transactionDrafts         TransactionDraft[]
+  investments               Investment[]
+  sharedLedgers             SharedLedger[]
 
   @@index([email])
   @@index([username])
@@ -82,6 +84,7 @@ model UserSetting {
   faceIdEnabled            Boolean  @default(false) @map("face_id_enabled")
   requireAuthOnReopen      Boolean  @default(true) @map("require_auth_on_reopen")
   hideNotificationPreviews Boolean  @default(true) @map("hide_notification_previews")
+  dashboardLayoutJson      Json?    @map("dashboard_layout_json")
   createdAt                DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt                DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
@@ -853,4 +856,48 @@ model CurrencyRate {
 
   @@unique([baseCode, targetCode])
   @@map("currency_rates")
+}
+
+// ============================================================================
+// 10. INVESTMENTS (SIP/RD/FD) & FAMILY SHARED LEDGER
+// ============================================================================
+
+model Investment {
+  id               String    @id @default(uuid()) @db.Char(36)
+  userId           String    @map("user_id") @db.Char(36)
+  title            String    @db.VarChar(120)
+  investmentType   String    @map("investment_type") @db.VarChar(24) // SIP | RD | FD | MUTUAL_FUND | OTHER
+  investedAmount   Decimal   @map("invested_amount") @db.Decimal(15, 2)
+  currentValue     Decimal   @map("current_value") @db.Decimal(15, 2)
+  monthlySipAmount Decimal?  @map("monthly_sip_amount") @db.Decimal(15, 2)
+  nextSipDate      DateTime? @map("next_sip_date") @db.DateTime(3)
+  maturityDate     DateTime? @map("maturity_date") @db.DateTime(3)
+  status           String    @default("ACTIVE") @db.VarChar(24)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  deletedAt        DateTime? @map("deleted_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("investments")
+}
+
+model SharedLedger {
+  id              String   @id @default(uuid()) @db.Char(36)
+  ownerUserId     String   @map("owner_user_id") @db.Char(36)
+  sharedWithEmail String   @map("shared_with_email") @db.VarChar(255)
+  title           String   @db.VarChar(120)
+  categoryId      String?  @map("category_id") @db.Char(36)
+  monthlyLimit    Decimal? @map("monthly_limit") @db.Decimal(15, 2)
+  permission      String   @default("READ_ONLY") @db.VarChar(24) // READ_ONLY | CO_MANAGE
+  status          String   @default("PENDING") @db.VarChar(24) // PENDING | ACCEPTED | REVOKED
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.DateTime(3)
+
+  owner User @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId])
+  @@index([sharedWithEmail])
+  @@map("shared_ledgers")
 }

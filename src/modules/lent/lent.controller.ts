@@ -56,4 +56,14 @@ export class LentController {
   history(@CurrentUser('userId') userId: string, @Param('id') id: string) {
     return this.lentService.getHistory(userId, id);
   }
+
+  @Get(':id/share-summary')
+  @ApiOperation({ summary: 'Get WhatsApp-ready shareable collection summary text' })
+  async shareSummary(@CurrentUser('userId') userId: string, @Param('id') id: string) {
+    const data = await this.lentService.getHistory(userId, id);
+    const r = data.lentRecord;
+    return {
+      shareText: `FinTrack Summary - ${r.personName}\nOriginal Lent: ₹${r.originalAmount}\nCollected: ₹${r.totalCollected}\nRemaining: ₹${r.remainingBalance}\nExpected Return: ${r.expectedReturnDate.toISOString().slice(0, 10)}`,
+    };
+  }
 }
