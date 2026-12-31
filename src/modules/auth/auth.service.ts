@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -19,6 +21,7 @@ import {
   RegisterDto,
   ResetPasswordDto,
 } from './dto/auth.dto';
+import { MailService } from './mail.service';
 
 export interface AuthTokens {
   accessToken: string;
@@ -28,10 +31,13 @@ export interface AuthTokens {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly mailService: MailService,
   ) {}
 
   private hashToken(rawToken: string): string {
@@ -310,6 +316,14 @@ export class AuthService {
       });
     }
 
+    // Signed-out devices must not keep receiving this account's notifications
+    if (dto.allDevices || dto.fcmToken) {
+      await this.prisma.userDevice.updateMany({
+        where: dto.allDevices ? { userId } : { userId, fcmToken: dto.fcmToken },
+        data: { fcmToken: null },
+      });
+    }
+
     await this.prisma.auditLog.create({
       data: {
         userId,
@@ -358,6 +372,10 @@ export class AuthService {
   }
 
   async forgotPassword(dto: ForgotPasswordDto) {
+    // Checked before the account lookup so the response never reveals whether an email is registered
+    if (!this.mailService.isConfigured()) {
+      throw new ServiceUnavailableException('Password reset by email is not available right now.');
+    }
     const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (user && user.isActive && !user.deletedAt) {
@@ -371,11 +389,14 @@ export class AuthService {
           passwordResetExpiry: expiry,
         },
       });
-      // In production, dispatch rawToken via configured email/SMS provider.
+      // Not awaited: a slower response would reveal that the account exists
+      void this.mailService
+        .sendPasswordResetCode(user.email, rawToken)
+        .catch((err: Error) => this.logger.error(`Password reset email failed: ${err.message}`));
     }
     return {
       success: true,
-      message: 'If an account exists for that email, a password reset link has been sent.',
+      message: 'If an account exists for that email, a password reset code has been sent.',
     };
   }
 

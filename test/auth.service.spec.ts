@@ -1,4 +1,5 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { AuthService } from '../src/modules/auth/auth.service';
@@ -9,6 +10,7 @@ describe('AuthService', () => {
   let prisma: any;
   let jwtService: JwtService;
   let configService: ConfigService;
+  let mail: { isConfigured: jest.Mock; sendPasswordResetCode: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -21,7 +23,7 @@ describe('AuthService', () => {
       userSetting: { create: jest.fn() },
       notificationPreference: { create: jest.fn() },
       backupConfiguration: { create: jest.fn() },
-      userDevice: { upsert: jest.fn() },
+      userDevice: { upsert: jest.fn(), updateMany: jest.fn() },
       refreshToken: {
         create: jest.fn(),
         findFirst: jest.fn(),
@@ -42,7 +44,47 @@ describe('AuthService', () => {
       }),
     } as unknown as ConfigService;
 
-    service = new AuthService(prisma as PrismaService, jwtService, configService);
+    mail = {
+      isConfigured: jest.fn(() => true),
+      sendPasswordResetCode: jest.fn().mockResolvedValue(undefined),
+    };
+    service = new AuthService(prisma as PrismaService, jwtService, configService, mail as any);
+  });
+
+  it('stops notifications only for the device that logs out', async () => {
+    await service.logout('u1', { refreshToken: 'r', fcmToken: 'phone-token' });
+    expect(prisma.userDevice.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', fcmToken: 'phone-token' },
+      data: { fcmToken: null },
+    });
+    prisma.userDevice.updateMany.mockClear();
+    await service.logout('u1', { refreshToken: 'r' });
+    expect(prisma.userDevice.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('emails a reset code and stores only its hash', async () => {
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', email: 'alex@example.com', isActive: true });
+    await service.forgotPassword({ email: 'alex@example.com' });
+    const [to, code] = mail.sendPasswordResetCode.mock.calls[0];
+    const stored = prisma.user.update.mock.calls[0][0].data.passwordResetToken;
+    expect(to).toBe('alex@example.com');
+    expect(stored).not.toBe(code);
+    expect(stored).toBe(createHash('sha256').update(code).digest('hex'));
+  });
+
+  it('answers the same for unknown emails and failed sends', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce(null);
+    const unknown = await service.forgotPassword({ email: 'nobody@example.com' });
+    expect(mail.sendPasswordResetCode).not.toHaveBeenCalled();
+    prisma.user.findUnique.mockResolvedValueOnce({ id: 'u1', email: 'a@example.com', isActive: true });
+    mail.sendPasswordResetCode.mockRejectedValueOnce(new Error('smtp down'));
+    await expect(service.forgotPassword({ email: 'a@example.com' })).resolves.toEqual(unknown);
+  });
+
+  it('reports password reset as unavailable when email is not configured', async () => {
+    mail.isConfigured.mockReturnValue(false);
+    await expect(service.forgotPassword({ email: 'a@example.com' })).rejects.toThrow(ServiceUnavailableException);
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
   it('hashes and verifies passwords with Argon2id', async () => {
