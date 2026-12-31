@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
@@ -9,7 +10,11 @@ import { runPendingMigrations } from './prisma/db-bootstrap';
 async function bootstrap(): Promise<void> {
   runPendingMigrations();
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // Rate limits are per client IP, so read the real one from a proxy on this machine (such as
+  // ngrok). Set TRUST_PROXY to the proxy's address range when it runs elsewhere.
+  app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
 
   const apiPrefix = process.env.API_PREFIX || 'api/v1';
   app.setGlobalPrefix(apiPrefix);

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { CalendarEventType, SalaryStatus } from '@prisma/client';
+import { CalendarEventType, Prisma, SalaryRecord, SalaryStatus } from '@prisma/client';
+import { addMonthsUtc } from '../../common/dates';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ConfirmSalaryDto, CreateIncomeDto, CreateSalaryDto, UpdateSalaryDto } from './dto/salary.dto';
 
@@ -127,6 +128,50 @@ export class SalaryService {
     });
   }
 
+  /** Adds next month's expected salary once this month's has arrived. */
+  private async scheduleNextSalary(tx: Prisma.TransactionClient, salary: SalaryRecord): Promise<void> {
+    const alreadyPlanned = await tx.salaryRecord.findFirst({
+      where: {
+        userId: salary.userId,
+        title: salary.title,
+        deletedAt: null,
+        expectedDate: { gt: salary.expectedDate },
+      },
+    });
+    if (alreadyPlanned) return;
+
+    const expectedDate = addMonthsUtc(salary.expectedDate, 1, salary.recurringDay ?? undefined);
+    const next = await tx.salaryRecord.create({
+      data: {
+        userId: salary.userId,
+        title: salary.title,
+        grossAmount: salary.grossAmount,
+        taxDeduction: salary.taxDeduction,
+        pfDeduction: salary.pfDeduction,
+        otherDeductions: salary.otherDeductions,
+        expectedAmount: salary.expectedAmount,
+        expectedDate,
+        isRecurring: true,
+        recurringDay: salary.recurringDay,
+        status: SalaryStatus.PENDING,
+        // Unique, so confirming twice at the same moment cannot add two
+        idempotencyKey: `next-salary:${salary.id}`,
+      },
+    });
+    await tx.financialCalendarEvent.create({
+      data: {
+        userId: salary.userId,
+        eventType: CalendarEventType.SALARY_EXPECTED,
+        referenceId: next.id,
+        title: next.title,
+        eventDate: expectedDate,
+        amount: next.expectedAmount,
+        status: 'UPCOMING',
+        colorHex: '#15803D',
+      },
+    });
+  }
+
   async confirmReceived(userId: string, id: string, dto: ConfirmSalaryDto) {
     const existing = await this.prisma.salaryRecord.findFirst({
       where: { id, userId, deletedAt: null },
@@ -141,7 +186,7 @@ export class SalaryService {
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.salaryRecord.update({
-        where: { id },
+        where: { id, status: existing.status },
         data: {
           status: SalaryStatus.RECEIVED,
           receivedAmount,
@@ -175,6 +220,8 @@ export class SalaryService {
         },
       });
 
+      if (existing.isRecurring) await this.scheduleNextSalary(tx, existing);
+
       return updated;
     });
   }
@@ -185,10 +232,10 @@ export class SalaryService {
     });
     if (!existing) throw new NotFoundException('Salary record not found');
 
-    await this.prisma.salaryRecord.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
+    await this.prisma.$transaction([
+      this.prisma.salaryRecord.update({ where: { id }, data: { deletedAt: new Date() } }),
+      this.prisma.financialCalendarEvent.deleteMany({ where: { userId, referenceId: id } }),
+    ]);
     return { success: true };
   }
 

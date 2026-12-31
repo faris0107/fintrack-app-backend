@@ -1,10 +1,13 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   CalendarEventType,
   OccurrenceStatus,
+  Prisma,
   RecurrenceFrequency,
   RecurringStatus,
 } from '@prisma/client';
+import { addMonthsUtc } from '../../common/dates';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateRecurringExpenseDto,
@@ -16,6 +19,7 @@ export function computeNextDueDate(
   current: Date,
   frequency: RecurrenceFrequency,
   customInterval?: number | null,
+  anchorDay?: number,
 ): Date {
   const next = new Date(current.getTime());
   switch (frequency) {
@@ -26,20 +30,15 @@ export function computeNextDueDate(
       next.setUTCDate(next.getUTCDate() + 7);
       break;
     case RecurrenceFrequency.MONTHLY:
-      next.setUTCMonth(next.getUTCMonth() + 1);
-      break;
+      return addMonthsUtc(current, 1, anchorDay);
     case RecurrenceFrequency.BI_MONTHLY:
-      next.setUTCMonth(next.getUTCMonth() + 2);
-      break;
+      return addMonthsUtc(current, 2, anchorDay);
     case RecurrenceFrequency.QUARTERLY:
-      next.setUTCMonth(next.getUTCMonth() + 3);
-      break;
+      return addMonthsUtc(current, 3, anchorDay);
     case RecurrenceFrequency.HALF_YEARLY:
-      next.setUTCMonth(next.getUTCMonth() + 6);
-      break;
+      return addMonthsUtc(current, 6, anchorDay);
     case RecurrenceFrequency.YEARLY:
-      next.setUTCFullYear(next.getUTCFullYear() + 1);
-      break;
+      return addMonthsUtc(current, 12, anchorDay);
     case RecurrenceFrequency.CUSTOM:
       next.setUTCDate(next.getUTCDate() + (customInterval && customInterval > 0 ? customInterval : 30));
       break;
@@ -47,9 +46,84 @@ export function computeNextDueDate(
   return next;
 }
 
+const OPEN_OCCURRENCES = [
+  OccurrenceStatus.SCHEDULED,
+  OccurrenceStatus.PARTIALLY_PAID,
+  OccurrenceStatus.OVERDUE,
+];
+
 @Injectable()
-export class RecurringService {
+export class RecurringService implements OnApplicationBootstrap {
   constructor(private readonly prisma: PrismaService) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    await this.scheduleMissingOccurrences();
+  }
+
+  /** Repairs active expenses that have nothing left to pay, such as those paid before this existed. */
+  @Cron(CronExpression.EVERY_HOUR)
+  async scheduleMissingOccurrences(): Promise<void> {
+    if (process.env.NODE_ENV === 'test') return;
+    const stalled = await this.prisma.recurringExpense.findMany({
+      where: {
+        deletedAt: null,
+        status: RecurringStatus.ACTIVE,
+        occurrences: { none: { status: { in: OPEN_OCCURRENCES } } },
+      },
+      select: { id: true },
+    });
+    for (const { id } of stalled) {
+      await this.prisma.$transaction((tx) => this.scheduleNextOccurrence(tx, id));
+    }
+  }
+
+  /** Creates the payment for nextDueDate unless one is already open, or the series has ended. */
+  private async scheduleNextOccurrence(tx: Prisma.TransactionClient, id: string): Promise<void> {
+    const recurring = await tx.recurringExpense.findUnique({ where: { id }, include: { subscription: true } });
+    if (!recurring || recurring.deletedAt || recurring.status !== RecurringStatus.ACTIVE) return;
+
+    const dueDate = recurring.nextDueDate;
+    if (recurring.endDate && dueDate > recurring.endDate) return;
+
+    const open = await tx.recurringExpenseOccurrence.findFirst({
+      where: { recurringExpenseId: id, OR: [{ status: { in: OPEN_OCCURRENCES } }, { dueDate }] },
+    });
+    if (open) return;
+
+    await tx.recurringExpenseOccurrence.create({
+      data: {
+        userId: recurring.userId,
+        recurringExpenseId: id,
+        scheduledAmount: recurring.amount,
+        dueDate,
+        status: OccurrenceStatus.SCHEDULED,
+      },
+    });
+    await tx.financialCalendarEvent.create({
+      data: {
+        userId: recurring.userId,
+        eventType: recurring.subscription
+          ? CalendarEventType.SUBSCRIPTION_RENEWAL
+          : CalendarEventType.RECURRING_EXPENSE,
+        referenceId: id,
+        title: recurring.title,
+        eventDate: dueDate,
+        amount: recurring.amount,
+        status: 'UPCOMING',
+        colorHex: '#A855F7',
+      },
+    });
+  }
+
+  async remove(userId: string, id: string) {
+    const existing = await this.prisma.recurringExpense.findFirst({ where: { id, userId, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Recurring expense not found');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.recurringExpense.update({ where: { id }, data: { deletedAt: new Date() } });
+      await tx.financialCalendarEvent.deleteMany({ where: { userId, referenceId: id, status: 'UPCOMING' } });
+    });
+    return { success: true };
+  }
 
   async list(userId: string) {
     return this.prisma.recurringExpense.findMany({
@@ -172,9 +246,10 @@ export class RecurringService {
     });
     if (!existing) throw new NotFoundException('Recurring expense not found');
 
-    return this.prisma.recurringExpense.update({
-      where: { id },
-      data: { status },
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.recurringExpense.update({ where: { id }, data: { status } });
+      if (status === RecurringStatus.ACTIVE) await this.scheduleNextOccurrence(tx, id);
+      return updated;
     });
   }
 
@@ -188,19 +263,28 @@ export class RecurringService {
       throw new BadRequestException('Occurrence is already fully paid');
     }
 
-    const totalPaid = Number(occ.paidAmount) + dto.paidAmount;
+    const totalPaid = Math.round((Number(occ.paidAmount) + dto.paidAmount) * 100) / 100;
     const isFull = totalPaid >= Number(occ.scheduledAmount);
     const paidDate = new Date(dto.paidDate);
 
     return this.prisma.$transaction(async (tx) => {
-      const updatedOcc = await tx.recurringExpenseOccurrence.update({
-        where: { id: occurrenceId },
+      // Only applies if nothing was paid since it was read, so a double tap cannot pay twice
+      const claimed = await tx.recurringExpenseOccurrence.updateMany({
+        where: { id: occurrenceId, status: occ.status, paidAmount: occ.paidAmount },
         data: {
           paidAmount: totalPaid,
           paidDate,
           status: isFull ? OccurrenceStatus.PAID : OccurrenceStatus.PARTIALLY_PAID,
           notes: dto.notes ?? occ.notes,
         },
+      });
+      if (claimed.count === 0) throw new ConflictException('This payment was just updated. Please try again.');
+      const updatedOcc = await tx.recurringExpenseOccurrence.findUnique({ where: { id: occurrenceId } });
+
+      // The database links one expense to each occurrence, so only the first part payment is linked
+      const linked = await tx.expense.findUnique({
+        where: { recurringOccurrenceId: occ.id },
+        select: { id: true },
       });
 
       const expense = await tx.expense.create({
@@ -212,7 +296,7 @@ export class RecurringService {
           description: `${occ.recurringExpense.title} (Recurring Payment)`,
           notes: dto.notes ?? null,
           paymentMethod: occ.recurringExpense.paymentMethod,
-          recurringOccurrenceId: occ.id,
+          recurringOccurrenceId: linked ? null : occ.id,
         },
       });
 
@@ -221,11 +305,17 @@ export class RecurringService {
           occ.dueDate,
           occ.recurringExpense.frequency,
           occ.recurringExpense.customInterval,
+          occ.recurringExpense.startDate.getUTCDate(),
         );
         await tx.recurringExpense.update({
           where: { id: occ.recurringExpenseId },
           data: { nextDueDate: nextDue },
         });
+        await tx.financialCalendarEvent.updateMany({
+          where: { userId, referenceId: occ.recurringExpenseId, eventDate: occ.dueDate },
+          data: { status: 'COMPLETED' },
+        });
+        await this.scheduleNextOccurrence(tx, occ.recurringExpenseId);
       }
 
       return { occurrence: updatedOcc, expense };

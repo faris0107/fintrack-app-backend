@@ -11,6 +11,30 @@ import {
 export class LentService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async remove(userId: string, id: string) {
+    const existing = await this.prisma.lentRecord.findFirst({ where: { id, userId, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Record not found');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.lentRecord.update({ where: { id }, data: { deletedAt: new Date() } });
+      await tx.financialCalendarEvent.deleteMany({ where: { userId, referenceId: id } });
+      await tx.financialActivityHistory.create({
+        data: {
+          userId,
+          entityType: 'LENT_RECORD',
+          entityId: id,
+          action: 'DELETE',
+          previousValue: JSON.stringify({
+            personName: existing.personName,
+            originalAmount: existing.originalAmount,
+          }),
+          changeReason: 'Deleted by user',
+        },
+      });
+    });
+    return { success: true };
+  }
+
   async list(userId: string) {
     const records = await this.prisma.lentRecord.findMany({
       where: { userId, deletedAt: null },
@@ -106,11 +130,17 @@ export class LentService {
         : existing.expectedReturnDate;
 
       const updated = await tx.lentRecord.update({
-        where: { id },
+        where: { id, originalAmount: existing.originalAmount, totalCollected: existing.totalCollected },
         data: {
           personName: dto.personName?.trim() ?? existing.personName,
           originalAmount: nextOriginal,
           remainingBalance: nextRemaining,
+          status:
+            nextRemaining === 0
+              ? LoanStatus.SETTLED
+              : Number(existing.totalCollected) > 0
+                ? LoanStatus.PARTIALLY_SETTLED
+                : LoanStatus.ACTIVE,
           expectedReturnDate: nextReturnDate,
           notes: dto.notes !== undefined ? dto.notes : existing.notes,
           reminderEnabled: dto.reminderEnabled ?? existing.reminderEnabled,
@@ -198,7 +228,7 @@ export class LentService {
       });
 
       const updatedRecord = await tx.lentRecord.update({
-        where: { id: lentId },
+        where: { id: lentId, originalAmount: record.originalAmount, totalCollected: record.totalCollected },
         data: {
           totalCollected: newTotalCollected,
           remainingBalance: newRemaining,

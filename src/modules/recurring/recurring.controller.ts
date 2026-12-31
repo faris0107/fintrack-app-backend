@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RecurringStatus } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -53,6 +53,12 @@ export class RecurringController {
   @ApiOperation({ summary: 'Cancel recurring expense' })
   cancel(@CurrentUser('userId') userId: string, @Param('id') id: string) {
     return this.recurringService.setStatus(userId, id, RecurringStatus.CANCELLED);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete a recurring expense; payments already made are kept' })
+  remove(@CurrentUser('userId') userId: string, @Param('id') id: string) {
+    return this.recurringService.remove(userId, id);
   }
 
   @Post('occurrences/:occurrenceId/pay')
