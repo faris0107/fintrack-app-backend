@@ -104,6 +104,13 @@ export class RefreshTokenDto {
 }
 
 export class LogoutDto {
+  @ApiPropertyOptional({ description: 'Push token of the device that should stop receiving notifications' })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(512)
+  fcmToken?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

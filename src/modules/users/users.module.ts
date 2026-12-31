@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Injectable, Module, Post, Put } from '@n
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
+import { UpdateUserSettingsDto } from './dto/user-settings.dto';
 
 @Injectable()
 export class UsersService {
@@ -23,7 +24,7 @@ export class UsersService {
     });
   }
 
-  async updateSettings(userId: string, data: Record<string, unknown>) {
+  async updateSettings(userId: string, data: UpdateUserSettingsDto) {
     return this.prisma.userSetting.update({
       where: { userId },
       data,
@@ -34,6 +35,13 @@ export class UsersService {
     userId: string,
     body: { deviceId: string; deviceName?: string; platform: string; fcmToken?: string; isRooted?: boolean },
   ) {
+    if (body.fcmToken) {
+      // A push token identifies one physical device, which now belongs to this account only
+      await this.prisma.userDevice.updateMany({
+        where: { fcmToken: body.fcmToken, userId: { not: userId } },
+        data: { fcmToken: null },
+      });
+    }
     return this.prisma.userDevice.upsert({
       where: { userId_deviceId: { userId, deviceId: body.deviceId } },
       create: {
@@ -59,6 +67,7 @@ export class UsersService {
         where: { userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+      await tx.userDevice.updateMany({ where: { userId }, data: { fcmToken: null } });
       await tx.user.update({
         where: { id: userId },
         data: { isActive: false, deletedAt: new Date() },
@@ -82,7 +91,7 @@ export class UsersController {
 
   @Put('settings')
   @ApiOperation({ summary: 'Update currency, timezone, theme, biometric, and privacy settings' })
-  updateSettings(@CurrentUser('userId') userId: string, @Body() body: Record<string, unknown>) {
+  updateSettings(@CurrentUser('userId') userId: string, @Body() body: UpdateUserSettingsDto) {
     return this.usersService.updateSettings(userId, body);
   }
 
