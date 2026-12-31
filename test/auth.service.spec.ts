@@ -11,7 +11,7 @@ describe('AuthService', () => {
   let prisma: any;
   let jwtService: JwtService;
   let configService: ConfigService;
-  let mail: { isConfigured: jest.Mock; sendPasswordResetCode: jest.Mock };
+  let mail: { isConfigured: jest.Mock; sendPasswordResetCode: jest.Mock; sendEmailVerificationCode: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -48,6 +48,7 @@ describe('AuthService', () => {
     mail = {
       isConfigured: jest.fn(() => true),
       sendPasswordResetCode: jest.fn().mockResolvedValue(undefined),
+      sendEmailVerificationCode: jest.fn().mockResolvedValue(undefined),
     };
     service = new AuthService(prisma as PrismaService, jwtService, configService, mail as any);
   });

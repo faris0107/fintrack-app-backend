@@ -1,7 +1,13 @@
 import { Body, Controller, Delete, Get, Headers, Param, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { ConfirmSalaryDto, CreateIncomeDto, CreateSalaryDto, UpdateSalaryDto } from './dto/salary.dto';
+import {
+  ConfirmSalaryDto,
+  CreateIncomeDto,
+  CreateSalaryDto,
+  UpdateIncomeDto,
+  UpdateSalaryDto,
+} from './dto/salary.dto';
 import { SalaryService } from './salary.service';
 
 @ApiTags('Salary & Income')
@@ -56,6 +62,18 @@ export class SalaryController {
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
     return this.salaryService.addIncome(userId, dto, idempotencyKey);
+  }
+
+  @Put('income/:id')
+  @ApiOperation({ summary: 'Update an additional income record' })
+  updateIncome(@CurrentUser('userId') userId: string, @Param('id') id: string, @Body() dto: UpdateIncomeDto) {
+    return this.salaryService.updateIncome(userId, id, dto);
+  }
+
+  @Delete('income/:id')
+  @ApiOperation({ summary: 'Soft delete an additional income record' })
+  removeIncome(@CurrentUser('userId') userId: string, @Param('id') id: string) {
+    return this.salaryService.removeIncome(userId, id);
   }
 
   @Get('history')

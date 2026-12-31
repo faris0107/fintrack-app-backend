@@ -8,6 +8,7 @@ import {
   RecurringStatus,
 } from '@prisma/client';
 import { addMonthsUtc } from '../../common/dates';
+import { assertCategories } from '../../common/assert-category';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateRecurringExpenseDto,
@@ -139,6 +140,7 @@ export class RecurringService implements OnApplicationBootstrap {
 
   async create(userId: string, dto: CreateRecurringExpenseDto) {
     const startDate = new Date(dto.startDate);
+    await assertCategories(this.prisma, userId, [dto.categoryId]);
 
     return this.prisma.$transaction(async (tx) => {
       const recurring = await tx.recurringExpense.create({

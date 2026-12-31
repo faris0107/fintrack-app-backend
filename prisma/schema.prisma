@@ -22,6 +22,9 @@ model User {
   isActive            Boolean   @default(true) @map("is_active")
   passwordResetToken  String?   @map("password_reset_token") @db.VarChar(255)
   passwordResetExpiry DateTime? @map("password_reset_expiry") @db.DateTime(3)
+  emailVerifiedAt     DateTime? @map("email_verified_at") @db.DateTime(3)
+  emailVerifyToken    String?   @map("email_verify_token") @db.Char(64)
+  emailVerifyExpiry   DateTime? @map("email_verify_expiry") @db.DateTime(3)
   lastLoginAt         DateTime? @map("last_login_at") @db.DateTime(3)
   createdAt           DateTime  @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
@@ -60,7 +63,8 @@ model User {
   attachments               Attachment[]
   transactionDrafts         TransactionDraft[]
   investments               Investment[]
-  sharedLedgers             SharedLedger[]
+  sharedLedgers             SharedLedger[]            @relation("SharedLedgerOwner")
+  joinedLedgers             SharedLedger[]            @relation("SharedLedgerMember")
 
   @@index([email])
   @@index([username])
@@ -85,6 +89,7 @@ model UserSetting {
   requireAuthOnReopen      Boolean  @default(true) @map("require_auth_on_reopen")
   hideNotificationPreviews Boolean  @default(true) @map("hide_notification_previews")
   dashboardLayoutJson      Json?    @map("dashboard_layout_json")
+  openingBalance           Decimal  @default(0) @map("opening_balance") @db.Decimal(15, 2)
   createdAt                DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt                DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
@@ -892,12 +897,17 @@ model SharedLedger {
   monthlyLimit    Decimal? @map("monthly_limit") @db.Decimal(15, 2)
   permission      String   @default("READ_ONLY") @db.VarChar(24) // READ_ONLY | CO_MANAGE
   status          String   @default("PENDING") @db.VarChar(24) // PENDING | ACCEPTED | REVOKED
+  memberUserId    String?  @map("member_user_id") @db.Char(36) // set when the invite code is used
+  inviteCodeHash  String?  @unique @map("invite_code_hash") @db.Char(64)
+  inviteExpiresAt DateTime? @map("invite_expires_at") @db.DateTime(3)
   createdAt       DateTime @default(now()) @map("created_at") @db.DateTime(3)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.DateTime(3)
 
-  owner User @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  owner  User  @relation("SharedLedgerOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  member User? @relation("SharedLedgerMember", fields: [memberUserId], references: [id], onDelete: SetNull)
 
   @@index([ownerUserId])
   @@index([sharedWithEmail])
+  @@index([memberUserId])
   @@map("shared_ledgers")
 }

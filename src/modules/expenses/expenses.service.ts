@@ -1,7 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { assertCategories } from '../../common/assert-category';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BudgetsService } from '../budgets/budgets.service';
 import { CreateCategoryDto, CreateExpenseDto, UpdateExpenseDto } from './dto/expense.dto';
+
+const MAX_PAGE_SIZE = 100;
 
 @Injectable()
 export class ExpensesService {
@@ -12,7 +15,14 @@ export class ExpensesService {
 
   async list(
     userId: string,
-    filters: { startDate?: string; endDate?: string; categoryId?: string; search?: string },
+    filters: {
+      startDate?: string;
+      endDate?: string;
+      categoryId?: string;
+      search?: string;
+      page?: number;
+      limit?: number;
+    },
   ) {
     const where: any = { userId, deletedAt: null };
     if (filters.categoryId) where.categoryId = filters.categoryId;
@@ -25,14 +35,25 @@ export class ExpensesService {
       where.description = { contains: filters.search };
     }
 
-    const items = await this.prisma.expense.findMany({
-      where,
-      include: { category: true },
-      orderBy: { transactionDate: 'desc' },
-    });
+    const limit = filters.limit && Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(filters.limit)));
+    const page = Math.max(1, Math.floor(filters.page ?? 1));
 
-    const total = items.reduce((s, e) => s + Number(e.amount), 0);
-    return { items, total };
+    const [items, totals] = await Promise.all([
+      this.prisma.expense.findMany({
+        where,
+        include: { category: true },
+        orderBy: [{ transactionDate: 'desc' }, { id: 'desc' }],
+        ...(limit ? { skip: (page - 1) * limit, take: limit } : {}),
+      }),
+      this.prisma.expense.aggregate({ where, _sum: { amount: true }, _count: true }),
+    ]);
+
+    return {
+      items,
+      total: Number(totals._sum.amount ?? 0),
+      count: totals._count,
+      nextPage: limit && page * limit < totals._count ? page + 1 : null,
+    };
   }
 
   async create(userId: string, dto: CreateExpenseDto, idempotencyKey?: string) {
@@ -40,6 +61,7 @@ export class ExpensesService {
       const existing = await this.prisma.expense.findUnique({ where: { idempotencyKey } });
       if (existing) return { expense: existing, budgetAlerts: [] };
     }
+    await assertCategories(this.prisma, userId, [dto.categoryId]);
 
     const txDate = new Date(dto.transactionDate);
     const expense = await this.prisma.$transaction(async (tx) => {
@@ -132,6 +154,7 @@ export class ExpensesService {
       where: { id, userId, deletedAt: null },
     });
     if (!existing) throw new NotFoundException('Expense not found');
+    if (dto.categoryId) await assertCategories(this.prisma, userId, [dto.categoryId]);
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.expense.update({

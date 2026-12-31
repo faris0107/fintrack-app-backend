@@ -12,6 +12,7 @@ import { Prisma } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
+import { hashShortCode, newShortCode } from '../../common/short-code';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   ChangePasswordDto,
@@ -171,6 +172,13 @@ export class AuthService {
       }
       throw err;
     });
+
+    if (this.mailService.isConfigured()) {
+      // Not awaited: signing up must not depend on the mail server
+      void this.newEmailCode(user.id)
+        .then((code) => this.mailService.sendEmailVerificationCode(user.email, code))
+        .catch((err: Error) => this.logger.error(`Email confirmation failed: ${err.message}`));
+    }
 
     const tokens = await this.generateTokens(user, uuidv4());
 
@@ -344,6 +352,46 @@ export class AuthService {
     return { success: true };
   }
 
+  async sendEmailVerification(userId: string) {
+    if (!this.mailService.isConfigured()) {
+      throw new ServiceUnavailableException('Email confirmation is not available right now.');
+    }
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.emailVerifiedAt) return { success: true, alreadyVerified: true };
+    try {
+      await this.mailService.sendEmailVerificationCode(user.email, await this.newEmailCode(userId));
+    } catch (err) {
+      this.logger.error(`Email confirmation failed: ${(err as Error).message}`);
+      throw new ServiceUnavailableException('The email could not be sent. Please try again later.');
+    }
+    return { success: true };
+  }
+
+  private async newEmailCode(userId: string): Promise<string> {
+    const code = newShortCode(8);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        emailVerifyToken: hashShortCode(code),
+        emailVerifyExpiry: new Date(Date.now() + 30 * 60 * 1000),
+      },
+    });
+    return code;
+  }
+
+  async verifyEmail(userId: string, code: string) {
+    const { count } = await this.prisma.user.updateMany({
+      where: {
+        id: userId,
+        emailVerifyToken: hashShortCode(code),
+        emailVerifyExpiry: { gt: new Date() },
+      },
+      data: { emailVerifiedAt: new Date(), emailVerifyToken: null, emailVerifyExpiry: null },
+    });
+    if (count === 0) throw new BadRequestException('This code is wrong or has expired');
+    return { success: true };
+  }
+
   async changePassword(userId: string, dto: ChangePasswordDto) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) {
@@ -429,6 +477,8 @@ export class AuthService {
           passwordHash: newHash,
           passwordResetToken: null,
           passwordResetExpiry: null,
+          // The code was sent to this address, so it belongs to the user
+          emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
         },
       });
       await tx.refreshToken.updateMany({

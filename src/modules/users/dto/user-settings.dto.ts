@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsIn, IsOptional, IsString, IsTimeZone, MaxLength, MinLength } from 'class-validator';
 
 export class UpdateUserSettingsDto {
@@ -53,4 +53,12 @@ export class UpdateUserSettingsDto {
   @IsOptional()
   @IsBoolean()
   hideNotificationPreviews?: boolean;
+}
+
+export class DeleteAccountDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  password!: string;
 }

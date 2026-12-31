@@ -134,6 +134,13 @@ export class ChangePasswordDto {
   newPassword!: string;
 }
 
+export class VerifyEmailDto {
+  @ApiProperty({ example: 'K7QM2XRP' })
+  @IsString()
+  @MaxLength(32)
+  code!: string;
+}
+
 export class ForgotPasswordDto {
   @ApiProperty({ example: 'alex@example.com' })
   @IsEmail()

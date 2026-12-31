@@ -12,6 +12,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsDateString, IsNumber, IsOptional, IsPositive, IsString, IsUUID } from 'class-validator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { assertCategories } from '../../common/assert-category';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export class CreateTransactionDraftDto {
@@ -78,11 +79,13 @@ export class DraftsService {
     const draft = await this.prisma.transactionDraft.findFirst({ where: { id, userId } });
     if (!draft) throw new NotFoundException('Draft not found');
     if (draft.status !== 'PENDING') throw new BadRequestException('Draft already processed');
+    const chosen = categoryIdOverride || draft.suggestedCategoryId;
+    if (chosen) await assertCategories(this.prisma, userId, [chosen]);
 
     return this.prisma.$transaction(async (tx) => {
       let createdExpense = null;
       if (draft.draftType === 'EXPENSE') {
-        let catId = categoryIdOverride || draft.suggestedCategoryId;
+        let catId = chosen;
         if (!catId) {
           const fallback = await tx.expenseCategory.findFirst({
             where: { deletedAt: null, OR: [{ userId: null }, { userId }] },

@@ -11,15 +11,24 @@ export class ExpensesController {
   constructor(private readonly expensesService: ExpensesService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List expenses with optional date, category, and search filters' })
+  @ApiOperation({ summary: 'List expenses with optional filters; pass limit to get them in pages' })
   list(
     @CurrentUser('userId') userId: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('categoryId') categoryId?: string,
     @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
-    return this.expensesService.list(userId, { startDate, endDate, categoryId, search });
+    return this.expensesService.list(userId, {
+      startDate,
+      endDate,
+      categoryId,
+      search,
+      page: Number(page) || 1,
+      limit: Number(limit) || undefined,
+    });
   }
 
   @Post()

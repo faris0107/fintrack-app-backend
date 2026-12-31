@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { LoanStatus, ReminderStatus, SalaryStatus } from '@prisma/client';
+import { monthRange, zonedDate } from '../../common/dates';
+import { userTimeZone } from '../../common/user-timezone';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export type DashboardPeriod =
@@ -14,36 +16,68 @@ export type DashboardPeriod =
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  resolveDateRange(period: DashboardPeriod, startDate?: string, endDate?: string) {
-    const now = new Date();
-    let start: Date;
-    let end: Date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+  /** Months begin at midnight in the user's timezone. */
+  resolveDateRange(
+    period: DashboardPeriod,
+    timeZone: string,
+    startDate?: string,
+    endDate?: string,
+    now = new Date(),
+  ) {
+    const { year, month } = zonedDate(now, timeZone);
+    const thisMonth = monthRange(year, month, timeZone);
 
     switch (period) {
       case 'last_month':
-        start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-        end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999));
-        break;
+        return monthRange(year, month - 1, timeZone);
       case 'last_3_months':
-        start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1));
-        break;
+        return monthRange(year, month - 2, timeZone, 3);
       case 'last_6_months':
-        start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
-        break;
+        return monthRange(year, month - 5, timeZone, 6);
       case 'this_year':
-        start = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
-        break;
+        return { start: monthRange(year, 1, timeZone).start, end: thisMonth.end };
       case 'custom':
-        start = startDate ? new Date(startDate) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-        end = endDate ? new Date(endDate) : end;
-        break;
-      case 'this_month':
+        return {
+          start: startDate ? new Date(startDate) : thisMonth.start,
+          end: endDate ? new Date(endDate) : thisMonth.end,
+        };
       default:
-        start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-        break;
+        return thisMonth;
     }
+  }
 
-    return { start, end };
+  /** What can be spent each day until the next salary, after the loans due before then. */
+  async getCashflowForecast(userId: string) {
+    const [summary, timeZone] = await Promise.all([
+      this.getSummary(userId, 'this_month'),
+      userTimeZone(this.prisma, userId),
+    ]);
+    const now = new Date();
+    const targetDate = summary.upcomingSalaryDate
+      ? new Date(summary.upcomingSalaryDate)
+      : this.resolveDateRange('this_month', timeZone).end;
+    const daysRemaining = Math.max(
+      1,
+      Math.ceil((targetDate.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)),
+    );
+    const due = await this.prisma.borrowedLoan.aggregate({
+      _sum: { outstandingBalance: true },
+      where: {
+        userId,
+        deletedAt: null,
+        status: { not: LoanStatus.SETTLED },
+        expectedRepaymentDate: { lte: targetDate },
+      },
+    });
+    const upcomingLoansTotal = Number(due._sum.outstandingBalance ?? 0);
+    const { remainingSalaryBalance } = summary.metrics;
+    const disposable = Math.max(0, remainingSalaryBalance - upcomingLoansTotal);
+    return {
+      remainingSalaryBalance,
+      upcomingLoansTotal,
+      daysRemaining,
+      safeToSpendToday: Math.round((disposable / daysRemaining) * 100) / 100,
+    };
   }
 
   async getSummary(
@@ -52,7 +86,8 @@ export class DashboardService {
     startDate?: string,
     endDate?: string,
   ) {
-    const { start, end } = this.resolveDateRange(period, startDate, endDate);
+    const timeZone = await userTimeZone(this.prisma, userId);
+    const { start, end } = this.resolveDateRange(period, timeZone, startDate, endDate);
 
     const [
       receivedSalaries,

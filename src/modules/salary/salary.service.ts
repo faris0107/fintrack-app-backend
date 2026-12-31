@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { CalendarEventType, Prisma, SalaryRecord, SalaryStatus } from '@prisma/client';
 import { addMonthsUtc } from '../../common/dates';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ConfirmSalaryDto, CreateIncomeDto, CreateSalaryDto, UpdateSalaryDto } from './dto/salary.dto';
+import { ConfirmSalaryDto, CreateIncomeDto, CreateSalaryDto, UpdateIncomeDto, UpdateSalaryDto } from './dto/salary.dto';
 
 @Injectable()
 export class SalaryService {
@@ -256,6 +256,28 @@ export class SalaryService {
         idempotencyKey: idempotencyKey ?? null,
       },
     });
+  }
+
+  async updateIncome(userId: string, id: string, dto: UpdateIncomeDto) {
+    const existing = await this.prisma.incomeRecord.findFirst({ where: { id, userId, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Income record not found');
+    return this.prisma.incomeRecord.update({
+      where: { id },
+      data: {
+        title: dto.title?.trim(),
+        incomeType: dto.incomeType,
+        amount: dto.amount,
+        receivedDate: dto.receivedDate ? new Date(dto.receivedDate) : undefined,
+        notes: dto.notes,
+      },
+    });
+  }
+
+  async removeIncome(userId: string, id: string) {
+    const existing = await this.prisma.incomeRecord.findFirst({ where: { id, userId, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Income record not found');
+    await this.prisma.incomeRecord.update({ where: { id }, data: { deletedAt: new Date() } });
+    return { success: true };
   }
 
   async history(userId: string) {
