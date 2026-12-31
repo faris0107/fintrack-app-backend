@@ -264,17 +264,14 @@ describe('Financial Core Modules', () => {
       const prisma = createMockPrisma();
       const backups = new BackupsService(prisma as PrismaService);
 
-      const envelope = backups.encryptPayload({
-        userId: 'u1',
-        notes: [{ id: 'n1', title: 'Test', content: 'Body', noteDate: new Date().toISOString() }],
-      });
+      const envelope = backups.encryptPayload({ exportedAt: '2026-12-31T00:00:00Z', userId: 'u1', data: {} });
+      expect(backups.decryptAndVerifyPayload(envelope)).toMatchObject({ userId: 'u1', data: {} });
 
-      const tampered = { ...envelope, checksumSha256: '0'.repeat(64) };
-      expect(() => backups.decryptAndVerifyPayload(tampered)).toThrow(BadRequestException);
-
-      prisma.note.findUnique.mockResolvedValueOnce({ id: 'n1' }); // already exists -> skip duplicate
-      const restored = await backups.restoreBackup('u1', envelope, true);
-      expect(restored.restoredNotes).toBe(0);
+      const damaged = { ...envelope, checksumSha256: '0'.repeat(64) };
+      expect(() => backups.decryptAndVerifyPayload(damaged)).toThrow(BadRequestException);
+      const forged = { ...envelope, authTagHex: '0'.repeat(32) };
+      expect(() => backups.decryptAndVerifyPayload(forged)).toThrow(BadRequestException);
+      await expect(backups.restoreBackup('u2', envelope)).rejects.toThrow('different FinTrack account');
     });
   });
 });

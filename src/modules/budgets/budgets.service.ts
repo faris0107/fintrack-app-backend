@@ -1,4 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { assertCategories } from '../../common/assert-category';
+import { monthRange, zonedDate } from '../../common/dates';
+import { userTimeZone } from '../../common/user-timezone';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpsertMonthlyBudgetDto } from './dto/budget.dto';
 
@@ -14,7 +17,11 @@ export interface TriggeredBudgetAlert {
 export class BudgetsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getMonthBudget(userId: string, year: number, month: number) {
+  async getMonthBudget(userId: string, forYear?: number, forMonth?: number) {
+    const timeZone = await userTimeZone(this.prisma, userId);
+    const today = zonedDate(new Date(), timeZone);
+    const year = forYear ?? today.year;
+    const month = forMonth ?? today.month;
     const budget = await this.prisma.monthlyBudget.findFirst({
       where: { userId, year, month, deletedAt: null },
       include: {
@@ -26,8 +33,7 @@ export class BudgetsService {
       },
     });
 
-    const start = new Date(Date.UTC(year, month - 1, 1));
-    const end = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+    const { start, end } = monthRange(year, month, timeZone);
 
     const expenses = await this.prisma.expense.findMany({
       where: { userId, deletedAt: null, transactionDate: { gte: start, lte: end } },
@@ -57,6 +63,8 @@ export class BudgetsService {
     });
 
     return {
+      year,
+      month,
       budget,
       summary: {
         totalSpent,
@@ -70,6 +78,7 @@ export class BudgetsService {
 
   async upsert(userId: string, dto: UpsertMonthlyBudgetDto) {
     const thresholds = dto.alertThresholds?.length ? dto.alertThresholds : [80, 90, 100];
+    await assertCategories(this.prisma, userId, (dto.categoryBudgets ?? []).map((cb) => cb.categoryId));
 
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.monthlyBudget.findUnique({
@@ -148,8 +157,8 @@ export class BudgetsService {
     transactionDate: Date,
     categoryId: string,
   ): Promise<TriggeredBudgetAlert[]> {
-    const year = transactionDate.getUTCFullYear();
-    const month = transactionDate.getUTCMonth() + 1;
+    const timeZone = await userTimeZone(this.prisma, userId);
+    const { year, month } = zonedDate(transactionDate, timeZone);
 
     const budget = await this.prisma.monthlyBudget.findFirst({
       where: { userId, year, month, deletedAt: null },
@@ -159,8 +168,7 @@ export class BudgetsService {
     });
     if (!budget) return [];
 
-    const start = new Date(Date.UTC(year, month - 1, 1));
-    const end = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+    const { start, end } = monthRange(year, month, timeZone);
 
     const expenses = await this.prisma.expense.findMany({
       where: { userId, deletedAt: null, transactionDate: { gte: start, lte: end } },

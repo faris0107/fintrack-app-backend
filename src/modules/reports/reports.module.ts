@@ -4,12 +4,24 @@ import { SalaryStatus } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
 import { Response } from 'express';
 import PDFDocument from 'pdfkit';
+import { monthRange, zonedDate, zonedDay } from '../../common/dates';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { userTimeZone } from '../../common/user-timezone';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
 export class ReportsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** Without dates, a report covers this calendar year so far in the user's timezone. */
+  async resolveRange(userId: string, startDate?: string, endDate?: string) {
+    const timeZone = await userTimeZone(this.prisma, userId);
+    const now = new Date();
+    return {
+      start: startDate ? new Date(startDate) : monthRange(zonedDate(now, timeZone).year, 1, timeZone).start,
+      end: endDate ? new Date(endDate) : now,
+    };
+  }
 
   async getReportData(userId: string, startDate: Date, endDate: Date) {
     const [salaries, incomes, expenses, borrowed, lent, settings] = await Promise.all([
@@ -69,6 +81,7 @@ export class ReportsService {
     endDate: Date,
   ): Promise<Buffer> {
     const data = await this.getReportData(userId, startDate, endDate);
+    const timeZone = await userTimeZone(this.prisma, userId);
     const fileName = `fintrack_${reportType}_${Date.now()}.pdf`;
 
     await this.prisma.reportGenerationHistory.create({
@@ -84,8 +97,8 @@ export class ReportsService {
 
       doc.fontSize(20).fillColor('#0F766E').text('FinTrack Personal Finance Report');
       doc.fontSize(10).fillColor('#475569').text(`Report Type: ${reportType}`);
-      doc.text(`Generated: ${new Date().toISOString()}`);
-      doc.text(`Period: ${startDate.toISOString().slice(0, 10)} to ${endDate.toISOString().slice(0, 10)}`);
+      doc.text(`Generated: ${zonedDay(new Date(), timeZone)}`);
+      doc.text(`Period: ${zonedDay(startDate, timeZone)} to ${zonedDay(endDate, timeZone)}`);
       doc.moveDown();
 
       doc.fontSize(14).fillColor('#0F172A').text('Financial Summary');
@@ -101,7 +114,7 @@ export class ReportsService {
       doc.fontSize(10);
       for (const exp of data.expenses.slice(0, 50)) {
         doc.text(
-          `${exp.transactionDate.toISOString().slice(0, 10)} | ${exp.category.name} | ${exp.description} | ${data.currencySymbol}${Number(exp.amount).toFixed(2)}`,
+          `${zonedDay(exp.transactionDate, timeZone)} | ${exp.category.name} | ${exp.description} | ${data.currencySymbol}${Number(exp.amount).toFixed(2)}`,
         );
       }
 
@@ -116,6 +129,7 @@ export class ReportsService {
     endDate: Date,
   ): Promise<Buffer> {
     const data = await this.getReportData(userId, startDate, endDate);
+    const timeZone = await userTimeZone(this.prisma, userId);
     const fileName = `fintrack_${reportType}_${Date.now()}.xlsx`;
 
     await this.prisma.reportGenerationHistory.create({
@@ -147,7 +161,7 @@ export class ReportsService {
     ];
     for (const exp of data.expenses) {
       expSheet.addRow({
-        date: exp.transactionDate.toISOString().slice(0, 10),
+        date: zonedDay(exp.transactionDate, timeZone),
         category: exp.category.name,
         description: exp.description,
         amount: Number(exp.amount),
@@ -195,9 +209,11 @@ export class ReportsService {
     return Buffer.from(arrayBuffer);
   }
 
-  async getAnnualTaxSummary(userId: string, financialYearStart: number) {
-    const start = new Date(Date.UTC(financialYearStart, 3, 1)); // April 1
-    const end = new Date(Date.UTC(financialYearStart + 1, 2, 31, 23, 59, 59, 999)); // March 31
+  async getAnnualTaxSummary(userId: string, financialYear?: number) {
+    const timeZone = await userTimeZone(this.prisma, userId);
+    const today = zonedDate(new Date(), timeZone);
+    const financialYearStart = financialYear || (today.month >= 4 ? today.year : today.year - 1);
+    const { start, end } = monthRange(financialYearStart, 4, timeZone, 12); // April 1 to March 31
 
     const [salaries, expenses] = await Promise.all([
       this.prisma.salaryRecord.findMany({
@@ -242,16 +258,13 @@ export class ReportsController {
 
   @Get('preview')
   @ApiOperation({ summary: 'Preview calculated financial report data' })
-  preview(
+  async preview(
     @CurrentUser('userId') userId: string,
     @Query('startDate') startDate: string,
     @Query('endDate') endDate: string,
   ) {
-    return this.reportsService.getReportData(
-      userId,
-      startDate ? new Date(startDate) : new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1)),
-      endDate ? new Date(endDate) : new Date(),
-    );
+    const { start, end } = await this.reportsService.resolveRange(userId, startDate, endDate);
+    return this.reportsService.getReportData(userId, start, end);
   }
 
   @Get('export/pdf')
@@ -263,8 +276,7 @@ export class ReportsController {
     @Query('endDate') endDate: string,
     @Res() res: Response,
   ) {
-    const start = startDate ? new Date(startDate) : new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
-    const end = endDate ? new Date(endDate) : new Date();
+    const { start, end } = await this.reportsService.resolveRange(userId, startDate, endDate);
     const buffer = await this.reportsService.generatePdfBuffer(userId, reportType, start, end);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="fintrack_${reportType}.pdf"`);
@@ -280,8 +292,7 @@ export class ReportsController {
     @Query('endDate') endDate: string,
     @Res() res: Response,
   ) {
-    const start = startDate ? new Date(startDate) : new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
-    const end = endDate ? new Date(endDate) : new Date();
+    const { start, end } = await this.reportsService.resolveRange(userId, startDate, endDate);
     const buffer = await this.reportsService.generateExcelBuffer(userId, reportType, start, end);
     res.setHeader(
       'Content-Type',
@@ -295,9 +306,9 @@ export class ReportsController {
   @ApiOperation({ summary: 'Get Annual Tax & 80C/80D/HRA deduction summary' })
   taxSummary(
     @CurrentUser('userId') userId: string,
-    @Query('financialYear') financialYear = new Date().getUTCFullYear(),
+    @Query('financialYear') financialYear?: string,
   ) {
-    return this.reportsService.getAnnualTaxSummary(userId, Number(financialYear));
+    return this.reportsService.getAnnualTaxSummary(userId, Number(financialYear) || undefined);
   }
 }
 

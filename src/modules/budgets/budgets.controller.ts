@@ -14,10 +14,15 @@ export class BudgetsController {
   @ApiOperation({ summary: 'Get monthly & category budget status for given year/month' })
   getMonthBudget(
     @CurrentUser('userId') userId: string,
-    @Query('year') year = new Date().getUTCFullYear(),
-    @Query('month') month = new Date().getUTCMonth() + 1,
+    @Query('year') year?: string,
+    @Query('month') month?: string,
   ) {
-    return this.budgetsService.getMonthBudget(userId, Number(year), Number(month));
+    // Without a month, the current one in the user's timezone
+    return this.budgetsService.getMonthBudget(
+      userId,
+      year ? Number(year) : undefined,
+      month ? Number(month) : undefined,
+    );
   }
 
   @Post()

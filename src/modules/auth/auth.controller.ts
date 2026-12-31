@@ -23,6 +23,7 @@ import {
   RefreshTokenDto,
   RegisterDto,
   ResetPasswordDto,
+  VerifyEmailDto,
 } from './dto/auth.dto';
 
 @ApiTags('Authentication')
@@ -69,6 +70,25 @@ export class AuthController {
   }
 
   @ApiBearerAuth()
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
+  @Post('email-verification/send')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Email a code that confirms the account email address' })
+  sendEmailVerification(@CurrentUser('userId') userId: string) {
+    return this.authService.sendEmailVerification(userId);
+  }
+
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Post('email-verification/confirm')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Confirm the account email address with the emailed code' })
+  verifyEmail(@CurrentUser('userId') userId: string, @Body() dto: VerifyEmailDto) {
+    return this.authService.verifyEmail(userId, dto.code);
+  }
+
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('change-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Change password and revoke existing refresh tokens' })

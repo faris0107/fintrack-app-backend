@@ -31,3 +31,29 @@ export function zonedHourToUtc(day: Date, hour: number, timeZone: string): Date 
   const guess = wall - offsetAt(wall);
   return new Date(wall - offsetAt(guess));
 }
+
+export const DEFAULT_TIME_ZONE = 'Asia/Kolkata';
+
+/** Calendar year, month (1-12) and day of an instant in an IANA timezone. */
+export function zonedDate(date: Date, timeZone: string): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+  }).formatToParts(date);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return { year: get('year'), month: get('month'), day: get('day') };
+}
+
+/** Calendar day of an instant in an IANA timezone, as YYYY-MM-DD. */
+export function zonedDay(date: Date, timeZone: string): string {
+  const { year, month, day } = zonedDate(date, timeZone);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** First and last instant of `months` calendar months in an IANA timezone. `month` may run past 1-12. */
+export function monthRange(year: number, month: number, timeZone: string, months = 1) {
+  const startOf = (m: number) => zonedHourToUtc(new Date(Date.UTC(year, m - 1, 1)), 0, timeZone);
+  return { start: startOf(month), end: new Date(startOf(month + months).getTime() - 1) };
+}

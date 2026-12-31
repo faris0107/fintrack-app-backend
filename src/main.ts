@@ -4,6 +4,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { allowLargeBackupUploads } from './common/body-limits';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { runPendingMigrations } from './prisma/db-bootstrap';
 
@@ -19,6 +20,7 @@ async function bootstrap(): Promise<void> {
   const apiPrefix = process.env.API_PREFIX || 'api/v1';
   app.setGlobalPrefix(apiPrefix);
 
+  allowLargeBackupUploads(app, apiPrefix);
   app.use(helmet());
   app.enableCors({
     origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true,
