@@ -22,6 +22,7 @@ import { mkdir, readFile, rm, writeFile } from 'fs/promises';
 import * as path from 'path';
 import { gunzipSync, gzipSync } from 'zlib';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { DEVELOPMENT_BACKUP_KEY } from '../../config/env.validation';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BackupData, collectBackupData, restoreBackupData } from './backup-data';
 import { ConfirmRestoreDto, RestoreBackupDto, UpdateBackupConfigDto } from './dto/backup.dto';
@@ -53,10 +54,7 @@ export class BackupsService {
   constructor(private readonly prisma: PrismaService) {}
 
   private getEncryptionKey(): Buffer {
-    const hex =
-      process.env.BACKUP_ENCRYPTION_KEY ||
-      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-    return Buffer.from(hex.slice(0, 64), 'hex');
+    return Buffer.from(process.env.BACKUP_ENCRYPTION_KEY || DEVELOPMENT_BACKUP_KEY, 'hex');
   }
 
   encryptPayload(payload: BackupPayload): EncryptedBackupEnvelope {
