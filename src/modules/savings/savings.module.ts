@@ -98,7 +98,7 @@ export class SavingsService {
         },
       });
       const updatedGoal = await tx.savingsGoal.update({
-        where: { id: goalId },
+        where: { id: goalId, currentAmount: goal.currentAmount },
         data: { currentAmount: nextAmount, status: nextStatus },
       });
       await tx.financialActivityHistory.create({

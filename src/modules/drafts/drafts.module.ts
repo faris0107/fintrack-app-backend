@@ -104,7 +104,7 @@ export class DraftsService {
       }
 
       const updatedDraft = await tx.transactionDraft.update({
-        where: { id },
+        where: { id, status: 'PENDING' },
         data: { status: 'APPROVED' },
       });
       return { draft: updatedDraft, expense: createdExpense };

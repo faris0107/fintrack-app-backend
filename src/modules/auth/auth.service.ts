@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
+import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
@@ -73,7 +73,7 @@ export class AuthService {
       {
         secret:
           this.configService.get<string>('JWT_ACCESS_SECRET') || 'dev_access_secret_change_me',
-        expiresIn: accessExpiresIn,
+        expiresIn: accessExpiresIn as JwtSignOptions['expiresIn'],
       },
     );
 

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Injectable,
   Module,
@@ -74,6 +75,15 @@ export class CalendarService {
     });
   }
 
+  /** Only events added by hand; the others follow their salary, loan or bill. */
+  async remove(userId: string, id: string) {
+    const removed = await this.prisma.financialCalendarEvent.deleteMany({
+      where: { id, userId, referenceId: null },
+    });
+    if (removed.count === 0) throw new NotFoundException('Calendar event not found');
+    return { success: true };
+  }
+
   async updateEventDate(userId: string, id: string, eventDate: string) {
     const existing = await this.prisma.financialCalendarEvent.findFirst({ where: { id, userId } });
     if (!existing) throw new NotFoundException('Calendar event not found');
@@ -106,6 +116,12 @@ export class CalendarController {
   @ApiOperation({ summary: 'Create a custom financial calendar event' })
   createEvent(@CurrentUser('userId') userId: string, @Body() dto: CreateCalendarEventDto) {
     return this.calendarService.createEvent(userId, dto);
+  }
+
+  @Delete('events/:id')
+  @ApiOperation({ summary: 'Delete a custom calendar event' })
+  remove(@CurrentUser('userId') userId: string, @Param('id') id: string) {
+    return this.calendarService.remove(userId, id);
   }
 
   @Put('events/:id/date')

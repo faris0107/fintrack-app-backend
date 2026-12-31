@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import {
@@ -28,6 +28,12 @@ export class LentController {
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
     return this.lentService.create(userId, dto, idempotencyKey);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete a lent money record (kept in the audit history)' })
+  remove(@CurrentUser('userId') userId: string, @Param('id') id: string) {
+    return this.lentService.remove(userId, id);
   }
 
   @Put(':id')

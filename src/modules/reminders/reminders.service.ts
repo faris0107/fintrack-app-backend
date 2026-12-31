@@ -1,9 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { ReminderStatus, ReminderType } from '@prisma/client';
+import { ReminderStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateReminderDto, UpdateNotificationPreferencesDto } from './dto/reminder.dto';
-
-export const DEFAULT_REMINDER_OFFSETS = [7, 3, 2, 1, 0];
 
 @Injectable()
 export class RemindersService {
@@ -31,65 +29,6 @@ export class RemindersService {
         status: ReminderStatus.PENDING,
       },
     });
-  }
-
-  async generateScheduleForEntity(
-    userId: string,
-    params: {
-      reminderType: ReminderType;
-      entityType: string;
-      entityId: string;
-      title: string;
-      targetDate: Date;
-    },
-  ) {
-    const prefs = await this.prisma.notificationPreference.findUnique({ where: { userId } });
-    const offsetsMap = (prefs?.enabledOffsetsJson as Record<string, boolean> | null) ?? {
-      '7': true,
-      '3': true,
-      '2': true,
-      '1': true,
-      '0': true,
-      overdue: true,
-    };
-
-    // Cancel obsolete pending reminders for this entity before rescheduling
-    await this.prisma.reminder.updateMany({
-      where: {
-        userId,
-        entityType: params.entityType,
-        entityId: params.entityId,
-        status: ReminderStatus.PENDING,
-      },
-      data: { status: ReminderStatus.CANCELLED },
-    });
-
-    const now = new Date();
-    const created = [];
-    for (const offset of DEFAULT_REMINDER_OFFSETS) {
-      if (!offsetsMap[String(offset)]) continue;
-      const scheduledAt = new Date(params.targetDate.getTime() - offset * 24 * 60 * 60 * 1000);
-      if (scheduledAt <= now) continue;
-
-      const label =
-        offset === 0 ? `${params.title} (Due Today)` : `${params.title} (In ${offset} days)`;
-
-      const r = await this.prisma.reminder.create({
-        data: {
-          userId,
-          reminderType: params.reminderType,
-          entityType: params.entityType,
-          entityId: params.entityId,
-          title: label,
-          scheduledAt,
-          offsetDays: offset,
-          status: ReminderStatus.PENDING,
-        },
-      });
-      created.push(r);
-    }
-
-    return created;
   }
 
   async snooze(userId: string, id: string, snoozeMinutes = 60) {

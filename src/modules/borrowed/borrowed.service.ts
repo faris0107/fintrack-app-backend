@@ -11,6 +11,30 @@ import {
 export class BorrowedService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async remove(userId: string, id: string) {
+    const existing = await this.prisma.borrowedLoan.findFirst({ where: { id, userId, deletedAt: null } });
+    if (!existing) throw new NotFoundException('Record not found');
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.borrowedLoan.update({ where: { id }, data: { deletedAt: new Date() } });
+      await tx.financialCalendarEvent.deleteMany({ where: { userId, referenceId: id } });
+      await tx.financialActivityHistory.create({
+        data: {
+          userId,
+          entityType: 'BORROWED_LOAN',
+          entityId: id,
+          action: 'DELETE',
+          previousValue: JSON.stringify({
+            personName: existing.personName,
+            originalAmount: existing.originalAmount,
+          }),
+          changeReason: 'Deleted by user',
+        },
+      });
+    });
+    return { success: true };
+  }
+
   async list(userId: string) {
     const loans = await this.prisma.borrowedLoan.findMany({
       where: { userId, deletedAt: null },
@@ -108,12 +132,18 @@ export class BorrowedService {
         : existing.expectedRepaymentDate;
 
       const updated = await tx.borrowedLoan.update({
-        where: { id },
+        where: { id, originalAmount: existing.originalAmount, totalRepaid: existing.totalRepaid },
         data: {
           personName: dto.personName?.trim() ?? existing.personName,
           contactInfo: dto.contactInfo !== undefined ? dto.contactInfo : existing.contactInfo,
           originalAmount: nextOriginal,
           outstandingBalance: nextOutstanding,
+          status:
+            nextOutstanding === 0
+              ? LoanStatus.SETTLED
+              : Number(existing.totalRepaid) > 0
+                ? LoanStatus.PARTIALLY_SETTLED
+                : LoanStatus.ACTIVE,
           expectedRepaymentDate: nextRepaymentDate,
           notes: dto.notes !== undefined ? dto.notes : existing.notes,
           reminderEnabled: dto.reminderEnabled ?? existing.reminderEnabled,
@@ -216,7 +246,7 @@ export class BorrowedService {
       });
 
       const updatedLoan = await tx.borrowedLoan.update({
-        where: { id: loanId },
+        where: { id: loanId, originalAmount: loan.originalAmount, totalRepaid: loan.totalRepaid },
         data: {
           totalRepaid: newTotalRepaid,
           outstandingBalance: newOutstanding,
@@ -269,7 +299,7 @@ export class BorrowedService {
       });
 
       const updatedLoan = await tx.borrowedLoan.update({
-        where: { id: loanId },
+        where: { id: loanId, originalAmount: loan.originalAmount, totalRepaid: loan.totalRepaid },
         data: {
           totalRepaid: newTotalRepaid,
           outstandingBalance: newOutstanding,

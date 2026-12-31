@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BorrowedService } from './borrowed.service';
@@ -28,6 +28,12 @@ export class BorrowedController {
     @Headers('x-idempotency-key') idempotencyKey?: string,
   ) {
     return this.borrowedService.create(userId, dto, idempotencyKey);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete a borrowed loan (kept in the audit history)' })
+  remove(@CurrentUser('userId') userId: string, @Param('id') id: string) {
+    return this.borrowedService.remove(userId, id);
   }
 
   @Put(':id')
