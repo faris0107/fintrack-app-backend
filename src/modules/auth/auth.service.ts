@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
@@ -163,6 +164,12 @@ export class AuthService {
       });
 
       return created;
+    }).catch((err: unknown) => {
+      // Someone else took the email or username since the check above
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException('Email or username is already registered');
+      }
+      throw err;
     });
 
     const tokens = await this.generateTokens(user, uuidv4());

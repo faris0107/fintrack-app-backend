@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { ConflictException, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
@@ -96,6 +97,21 @@ describe('AuthService', () => {
 
   it('rejects duplicate registration', async () => {
     prisma.user.findFirst.mockResolvedValue({ id: 'u1' });
+    await expect(
+      service.register({
+        email: 'alex@example.com',
+        username: 'alex',
+        password: 'StrongP@ss123',
+        fullName: 'Alex',
+      }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('reports a conflict when two sign-ups with the same email arrive together', async () => {
+    prisma.user.findFirst.mockResolvedValue(null);
+    prisma.user.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('x', { code: 'P2002', clientVersion: 'x' }),
+    );
     await expect(
       service.register({
         email: 'alex@example.com',
