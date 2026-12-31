@@ -38,7 +38,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
     "exceljs": "^4.4.0",
-    "firebase-admin": "^13.0.1",
+    "firebase-admin": "^14.7.0",
     "helmet": "^8.0.0",
     "nodemailer": "^11.4.1",
     "passport": "^0.7.0",
@@ -46,7 +46,7 @@
     "pdfkit": "^0.15.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "uuid": "^11.0.3"
+    "uuid": "^11.1.1"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.0",
@@ -77,5 +77,14 @@
     "collectCoverageFrom": ["src/**/*.(t|j)s"],
     "coverageDirectory": "./coverage",
     "testEnvironment": "node"
+  },
+  "overrides": {
+    "@nestjs/cli": {
+      "glob": "^15.0.20"
+    },
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "$uuid"
+    }
   }
 }

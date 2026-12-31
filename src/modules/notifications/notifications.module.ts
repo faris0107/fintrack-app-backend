@@ -2,7 +2,8 @@ import { Body, Controller, Injectable, Logger, Module, OnModuleInit, Post } from
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OccurrenceStatus, Prisma, RecurringStatus, ReminderStatus, ReminderType, SalaryStatus } from '@prisma/client';
-import * as admin from 'firebase-admin';
+import { cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getMessaging } from 'firebase-admin/messaging';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DueItem, remindersDueNow } from './due-reminders';
@@ -30,9 +31,9 @@ export class NotificationsService implements OnModuleInit {
     const privateKey = process.env.FCM_PRIVATE_KEY?.replace(/\\n/g, '\n');
 
     if (projectId && clientEmail && privateKey) {
-      if (admin.apps.length === 0) {
-        admin.initializeApp({
-          credential: admin.credential.cert({ projectId, clientEmail, privateKey }),
+      if (getApps().length === 0) {
+        initializeApp({
+          credential: cert({ projectId, clientEmail, privateKey }),
         });
       }
       this.fcmEnabled = true;
@@ -80,7 +81,7 @@ export class NotificationsService implements OnModuleInit {
       return { sent: 0, dryRun: true, tokenCount: tokens.length };
     }
 
-    const response = await admin.messaging().sendEachForMulticast({
+    const response = await getMessaging().sendEachForMulticast({
       tokens,
       notification: {
         title: payload.title,
